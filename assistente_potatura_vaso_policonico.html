@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Vaso Policonico AR - Assistente Potatura</title>
+  <!-- Load Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <!-- Inline Web App Manifest for PWA installation on Android 15 -->
+  <link rel="manifest" href="data:application/manifest+json;charset=utf-8,%7B%22name%22%3A%22Vaso%20Policonico%20AR%22%2C%22short_name%22%3A%22Policonico%22%2C%22start_url%22%3A%22.%22%2C%22display%22%3A%22standalone%22%2C%22background_color%22%3A%22%230f172a%22%2C%22theme_color%22%3A%22%2310b981%22%2C%22orientation%22%3A%22portrait%22%7D">
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #020617;
+      color: #f8fafc;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    /* High contrast outdoor glassmorphism */
+    .glass-dark {
+      background: rgba(15, 23, 42, 0.82);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+    }
+
+    /* Smooth bottom sheet animation */
+    #checklistSheet {
+      transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* Custom range slider for glove-friendly adjustments */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: transparent;
+      cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 8px;
+      background: rgba(255, 255, 255, 0.25);
+      border-radius: 9999px;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      height: 26px;
+      width: 26px;
+      border-radius: 50%;
+      background: #10b981;
+      border: 3px solid #ffffff;
+      margin-top: -9px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+    }
+
+    /* Subtle pulse for active tool */
+    @keyframes softPulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.04); }
+    }
+    .active-marker-btn {
+      animation: softPulse 2s infinite;
+    }
+  </style>
+</head>
+<body class="relative w-screen h-[100dvh] overflow-hidden bg-slate-950">
+
+  <!-- Fullscreen Camera Video Element -->
+  <video id="cameraVideo" class="absolute inset-0 w-full h-full object-cover" autoplay playsinline muted></video>
+
+  <!-- Fallback Background & Error Message when Camera is unavailable/denied -->
+  <div id="cameraFallback" class="absolute inset-0 hidden flex-col items-center justify-center p-6 text-center bg-gradient-to-b from-slate-900 via-emerald-950/60 to-slate-950 z-10">
+    <div class="glass-dark rounded-3xl p-6 max-w-sm w-full shadow-2xl border border-emerald-500/30">
+      <div class="w-16 h-16 mx-auto mb-4 rounded-2xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center">
+        <svg class="w-9 h-9 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"></path>
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3l18 18"></path>
+        </svg>
+      </div>
+      <h2 class="text-xl font-bold text-white mb-2">Fotocamera non attiva</h2>
+      <p id="fallbackReason" class="text-sm text-slate-300 mb-5 leading-relaxed">
+        Concedi il permesso alla fotocamera posteriore per vedere l'ulivo dal vivo. Puoi comunque usare le guide e i marcatori in modalità simulazione.
+      </p>
+      <div class="flex flex-col gap-3">
+        <button id="retryCameraBtn" class="w-full py-3.5 px-4 rounded-2xl bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 font-bold text-base transition shadow-lg">
+          Riprova accesso fotocamera
+        </button>
+        <button id="useDemoModeBtn" class="w-full py-3 px-4 rounded-2xl bg-white/10 hover:bg-white/20 text-white font-semibold text-sm transition">
+          Continua con sfondo guida
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Interactive AR Overlay Canvas (Draws Vaso Policonico Guides + User Cut Markers) -->
+  <canvas id="overlayCanvas" class="absolute inset-0 w-full h-full z-20 cursor-crosshair"></canvas>
+
+  <!-- TOP HUD: Phase Selector & Quick Controls -->
+  <header class="absolute top-0 left-0 right-0 z-30 p-3 pt-4 flex flex-col gap-2.5 pointer-events-none">
+    <div class="flex items-center justify-between gap-2 pointer-events-auto">
+      <!-- App Badge -->
+      <div class="glass-dark rounded-2xl px-3.5 py-2 flex items-center gap-2 shadow-lg">
+        <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"></span>
+        <span class="font-extrabold text-sm tracking-tight text-white">Policonico<span class="text-emerald-400">AR</span></span>
+      </div>
+
+      <!-- Right Top Action: Checklist & Guide Toggle -->
+      <div class="flex items-center gap-2">
+        <button id="toggleGuidesBtn" class="glass-dark h-11 px-3.5 rounded-2xl text-xs font-bold text-emerald-300 flex items-center gap-1.5 active:scale-95 transition shadow-lg" aria-label="Mostra o nascondi guide">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path>
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path>
+          </svg>
+          <span>Guide</span>
+        </button>
+
+        <button id="openChecklistBtn" class="bg-amber-400 hover:bg-amber-300 text-slate-950 h-11 px-4 rounded-2xl text-xs font-extrabold flex items-center gap-1.5 active:scale-95 transition shadow-lg">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"></path>
+          </svg>
+          <span>Checklist</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Phase Selector Pills (Formazione / Produzione / Riforma) -->
+    <div class="glass-dark rounded-2xl p-1.5 grid grid-cols-3 gap-1 pointer-events-auto shadow-lg">
+      <button data-phase="formazione" class="phase-btn py-2.5 rounded-xl text-xs font-bold transition-all text-slate-200">
+        Formazione
+      </button>
+      <button data-phase="produzione" class="phase-btn py-2.5 rounded-xl text-xs font-bold transition-all bg-emerald-500 text-slate-950 shadow">
+        Produzione
+      </button>
+      <button data-phase="riforma" class="phase-btn py-2.5 rounded-xl text-xs font-bold transition-all text-slate-200">
+        Riforma
+      </button>
+    </div>
+
+    <!-- Dynamic Phase Advice Banner -->
+    <div id="phaseTipBanner" class="glass-dark rounded-xl px-3 py-2 text-[11px] font-medium text-emerald-100 flex items-center justify-between gap-2 pointer-events-auto">
+      <span id="phaseTipText">Produzione: mantieni 1 sola cima per branca, sfoltisci in alto e carica la gonna inferiore.</span>
+      <span id="angleReadout" class="shrink-0 px-2 py-0.5 rounded-lg bg-emerald-500/25 border border-emerald-400/40 text-emerald-300 font-bold">40°</span>
+    </div>
+  </header>
+
+  <!-- Floating Notification Toast (Replaces alert()) -->
+  <div id="toastMessage" class="fixed top-44 left-1/2 -translate-x-1/2 z-50 hidden px-4 py-2.5 rounded-2xl glass-dark border border-emerald-400/50 text-white text-xs font-bold shadow-2xl pointer-events-none transition-opacity duration-300">
+    Azione completata
+  </div>
+
+  <!-- BOTTOM HUD: Angle Adjustment, Marker Tools & Shutter -->
+  <footer class="absolute bottom-0 left-0 right-0 z-30 p-3 pb-6 flex flex-col gap-3 pointer-events-none">
+
+    <!-- Collapsible Quick Guide Adjusters (Glove Friendly) -->
+    <div class="glass-dark rounded-2xl px-4 py-3 flex items-center gap-4 pointer-events-auto shadow-lg">
+      <div class="flex-1">
+        <div class="flex justify-between text-[11px] font-bold text-slate-200 mb-1">
+          <span>Inclinazione branche</span>
+          <span class="text-emerald-400" id="sliderAngleLabel">40° (ottimale 35-45°)</span>
+        </div>
+        <input id="angleSlider" type="range" min="30" max="50" value="40" class="w-full">
+      </div>
+
+      <!-- Toggle 3 or 4 Primary Branches -->
+      <button id="branchCountBtn" class="shrink-0 h-11 px-3 rounded-xl bg-white/15 border border-white/20 text-white font-extrabold text-xs flex flex-col items-center justify-center leading-tight active:scale-95 transition">
+        <span id="branchCountValue" class="text-emerald-400 text-sm">3</span>
+        <span class="text-[9px] uppercase tracking-wider">Branche</span>
+      </button>
+    </div>
+
+    <!-- Primary Action Row: Red Cut, Green Keep, Capture Photo, Clear -->
+    <div class="flex items-center justify-between gap-2 pointer-events-auto">
+      <!-- Marker: Red Cut -->
+      <button id="toolCutBtn" class="flex-1 h-16 rounded-2xl glass-dark border-2 border-red-500 bg-red-500/25 text-white flex flex-col items-center justify-center gap-0.5 active:scale-95 transition active-marker-btn shadow-lg">
+        <span class="w-5 h-5 rounded-full bg-red-500 border-2 border-white shadow"></span>
+        <span class="text-[11px] font-extrabold tracking-wide">TAGLIO</span>
+      </button>
+
+      <!-- Marker: Green Keep / Cima -->
+      <button id="toolKeepBtn" class="flex-1 h-16 rounded-2xl glass-dark border border-white/20 text-slate-200 flex flex-col items-center justify-center gap-0.5 active:scale-95 transition shadow-lg">
+        <span class="w-5 h-5 rounded-full bg-emerald-500 border-2 border-white shadow"></span>
+        <span class="text-[11px] font-extrabold tracking-wide">CIMA / OK</span>
+      </button>
+
+      <!-- Capture Combined Screenshot Button -->
+      <button id="captureBtn" class="w-20 h-16 rounded-2xl bg-white hover:bg-slate-100 active:scale-90 text-slate-950 flex flex-col items-center justify-center shadow-[0_0_20px_rgba(255,255,255,0.35)] transition border-4 border-slate-900/40" aria-label="Scatta foto">
+        <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"></path>
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"></path>
+        </svg>
+        <span class="text-[9px] font-extrabold uppercase tracking-tighter">Salva</span>
+      </button>
+
+      <!-- Clear Markers -->
+      <button id="clearMarkersBtn" class="w-16 h-16 rounded-2xl glass-dark border border-white/20 text-slate-200 flex flex-col items-center justify-center gap-0.5 active:scale-95 transition shadow-lg">
+        <svg class="w-5 h-5 text-slate-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>
+        </svg>
+        <span class="text-[10px] font-bold">Pulisci</span>
+      </button>
+    </div>
+  </footer>
+
+  <!-- BOTTOM SHEET: Checklist Rapida del Potatore -->
+  <div id="sheetBackdrop" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-40 hidden"></div>
+  <section id="checklistSheet" class="fixed bottom-0 left-0 right-0 z-50 translate-y-full glass-dark rounded-t-3xl border-t border-white/20 shadow-2xl max-h-[82dvh] flex flex-col">
+    <div class="w-12 h-1.5 bg-white/30 rounded-full mx-auto mt-3 mb-2"></div>
+    <div class="px-5 pb-3 flex items-center justify-between border-b border-white/10">
+      <div>
+        <h2 class="text-lg font-extrabold text-white">Checklist Rapida del Potatore</h2>
+        <p class="text-xs text-emerald-300 font-medium">Regole d'oro del Vaso Policonico</p>
+      </div>
+      <button id="closeChecklistBtn" class="w-11 h-11 rounded-2xl bg-white/10 hover:bg-white/20 flex items-center justify-center text-white text-xl font-bold">
+        ✕
+      </button>
+    </div>
+
+    <div class="p-5 overflow-y-auto flex flex-col gap-3">
+      <label class="flex items-start gap-3.5 p-3.5 rounded-2xl bg-white/5 border border-white/10 cursor-pointer">
+        <input type="checkbox" class="mt-1 w-6 h-6 rounded accent-emerald-500 shrink-0">
+        <div>
+          <p class="font-bold text-sm text-white">1. Rispetto dell'apice / cima unica</p>
+          <p class="text-xs text-slate-300 mt-0.5 leading-relaxed">Ogni branca primaria deve terminare con una sola cima sottile, leggera e dominante per regolare la linfa.</p>
+        </div>
+      </label>
+
+      <label class="flex items-start gap-3.5 p-3.5 rounded-2xl bg-white/5 border border-white/10 cursor-pointer">
+        <input type="checkbox" class="mt-1 w-6 h-6 rounded accent-emerald-500 shrink-0">
+        <div>
+          <p class="font-bold text-sm text-white">2. Via succhioni e rami incrociati</p>
+          <p class="text-xs text-slate-300 mt-0.5 leading-relaxed">Elimina i succhioni verticali vigorosi sul dorso e i rami che crescono verso l'interno oscurando il cono.</p>
+        </div>
+      </label>
+
+      <label class="flex items-start gap-3.5 p-3.5 rounded-2xl bg-white/5 border border-white/10 cursor-pointer">
+        <input type="checkbox" class="mt-1 w-6 h-6 rounded accent-emerald-500 shrink-0">
+        <div>
+          <p class="font-bold text-sm text-white">3. Gradiente di vigore (forma conica)</p>
+          <p class="text-xs text-slate-300 mt-0.5 leading-relaxed">Più legno e rami produttivi in basso (gonna), progressivo sfoltimento verso l'alto per far entrare la luce.</p>
+        </div>
+      </label>
+
+      <label class="flex items-start gap-3.5 p-3.5 rounded-2xl bg-white/5 border border-white/10 cursor-pointer">
+        <input type="checkbox" class="mt-1 w-6 h-6 rounded accent-emerald-500 shrink-0">
+        <div>
+          <p class="font-bold text-sm text-white">4. Tagli puliti senza monconi</p>
+          <p class="text-xs text-slate-300 mt-0.5 leading-relaxed">Taglia raso legno rispettando il collarino di cicatrizzazione per evitare seccumi e ingresso di funghi.</p>
+        </div>
+      </label>
+    </div>
+
+    <div class="p-4 pt-2 border-t border-white/10">
+      <button id="resetChecklistBtn" class="w-full py-3.5 rounded-2xl bg-emerald-500 text-slate-950 font-extrabold text-sm active:scale-95 transition">
+        Chiudi e torna alla fotocamera
+      </button>
+    </div>
+  </section>
+
+  <!-- MODAL: Photo Preview & Save -->
+  <div id="photoModal" class="fixed inset-0 z-50 hidden bg-slate-950/95 backdrop-blur-md flex-col p-4">
+    <div class="flex items-center justify-between mb-3">
+      <h3 class="font-extrabold text-base text-white">Anteprima Scatto Annotato</h3>
+      <button id="closePhotoModalBtn" class="w-10 h-10 rounded-xl bg-white/10 text-white font-bold">✕</button>
+    </div>
+    <div class="flex-1 flex items-center justify-center overflow-hidden rounded-2xl border border-white/15 bg-black">
+      <img id="capturedImagePreview" alt="Anteprima foto potatura" class="max-w-full max-h-full object-contain">
+    </div>
+    <div class="grid grid-cols-2 gap-3 mt-4 pb-2">
+      <button id="retakePhotoBtn" class="py-3.5 rounded-2xl bg-white/15 text-white font-bold text-sm active:scale-95 transition">
+        Scatta di nuovo
+      </button>
+      <a id="downloadPhotoLink" download="potatura-policonico.png" class="py-3.5 rounded-2xl bg-emerald-500 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 active:scale-95 transition">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path>
+        </svg>
+        Salva PNG
+      </a>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * Vaso Policonico AR - Core Application Logic
+     * Single-file mobile-first PWA for Android 15
+     */
+    const state = {
+      phase: 'produzione',        // 'formazione' | 'produzione' | 'riforma'
+      angleDeg: 40,               // Optimal 35-45 deg from trunk axis
+      branchCount: 3,             // 3 or 4 primary branches
+      showGuides: true,
+      activeTool: 'cut',          // 'cut' (red) | 'keep' (green)
+      markers: [],                // { xRatio, yRatio, type: 'cut'|'keep' }
+      cameraActive: false,
+      stream: null
+    };
+
+    const phaseConfigs = {
+      formazione: {
+        tip: 'Formazione: seleziona 3-4 branche primarie inclinate a 35-45° ed elimina i competitori della cima.',
+        coneRatioTop: 0.28,
+        coneRatioBottom: 0.80,
+        skirtHeight: 0.14
+      },
+      produzione: {
+        tip: 'Produzione: mantieni 1 sola cima per branca, sfoltisci in alto e carica la gonna inferiore.',
+        coneRatioTop: 0.22,
+        coneRatioBottom: 0.88,
+        skirtHeight: 0.24
+      },
+      riforma: {
+        tip: 'Riforma: abbassa le altezze eccessive, imposta le nuove branche coniche e fai entrare la luce.',
+        coneRatioTop: 0.34,
+        coneRatioBottom: 0.72,
+        skirtHeight: 0.18
+      }
+    };
+
+    // DOM Elements
+    const video = document.getElementById('cameraVideo');
+    const canvas = document.getElementById('overlayCanvas');
+    const ctx = canvas.getContext('2d');
+    const cameraFallback = document.getElementById('cameraFallback');
+    const fallbackReason = document.getElementById('fallbackReason');
+    const toast = document.getElementById('toastMessage');
+
+    // UI Helper: Show toast message instead of alert()
+    let toastTimer = null;
+    function showToast(msg) {
+      toast.textContent = msg;
+      toast.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.add('hidden');
+      }, 2400);
+    }
+
+    // Resize canvas cleanly to match viewport DPR
+    function resizeCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const width = window.innerWidth;
+      const height = window.innerHeight;
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawOverlay();
+    }
+
+    // Initialize Rear Camera (WebRTC getUserMedia)
+    async function startCamera() {
+      try {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          throw new Error('Questo browser non supporta l’accesso diretto alla fotocamera.');
+        }
+
+        if (state.stream) {
+          state.stream.getTracks().forEach(t => t.stop());
+        }
+
+        const constraints = {
+          audio: false,
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 }
+          }
+        };
+
+        const stream = await navigator.mediaDevices.getUserMedia(constraints);
+        state.stream = stream;
+        video.srcObject = stream;
+        await video.play();
+        state.cameraActive = true;
+        cameraFallback.classList.add('hidden');
+        cameraFallback.classList.remove('flex');
+        showToast('Fotocamera posteriore attiva');
+      } catch (err) {
+        state.cameraActive = false;
+        let message = 'Permesso negato o fotocamera non rilevata. ';
+        if (err.name === 'NotAllowedError') {
+          message = 'Hai negato il permesso alla fotocamera. Abilitalo dalle impostazioni di Android/Chrome o continua in modalità guida.';
+        } else if (err.name === 'NotFoundError') {
+          message = 'Nessuna fotocamera posteriore trovata su questo dispositivo.';
+        } else {
+          message += 'Puoi comunque usare le guide e i marcatori su sfondo simulato.';
+        }
+        fallbackReason.textContent = message;
+        cameraFallback.classList.remove('hidden');
+        cameraFallback.classList.add('flex');
+      }
+    }
+
+    // Draw the Vaso Policonico AR Overlay + User Markers
+    function drawOverlay(targetCtx = ctx, width = window.innerWidth, height = window.innerHeight) {
+      targetCtx.clearRect(0, 0, width, height);
+
+      if (state.showGuides) {
+        const cfg = phaseConfigs[state.phase];
+        const centerX = width / 2;
+        const baseY = height * 0.80;      // Impalcatura / crown split point
+        const topY = height * 0.24;       // Apex / cima target line
+        const trunkBottomY = height * 0.92;
+        const angleRad = (state.angleDeg * Math.PI) / 180;
+        const branchLen = Math.min(width * 0.62, (baseY - topY) / Math.cos(angleRad));
+
+        // 1. Subtle central vertical axis (trunk center)
+        targetCtx.save();
+        targetCtx.setLineDash([8, 8]);
+        targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+        targetCtx.lineWidth = 2;
+        targetCtx.beginPath();
+        targetCtx.moveTo(centerX, topY - 20);
+        targetCtx.lineTo(centerX, trunkBottomY);
+        targetCtx.stroke();
+        targetCtx.restore();
+
+        // 2. Dominant Apex Zone ("ZONA CIMA")
+        const cimaBandH = height * 0.09;
+        targetCtx.save();
+        targetCtx.fillStyle = 'rgba(16, 185, 129, 0.16)';
+        targetCtx.strokeStyle = 'rgba(52, 211, 153, 0.85)';
+        targetCtx.lineWidth = 2;
+        targetCtx.setLineDash([6, 4]);
+        targetCtx.fillRect(width * 0.12, topY - cimaBandH / 2, width * 0.76, cimaBandH);
+        targetCtx.strokeRect(width * 0.12, topY - cimaBandH / 2, width * 0.76, cimaBandH);
+        targetCtx.setLineDash([]);
+        drawBadge(targetCtx, centerX, topY - cimaBandH / 2 - 12, 'ZONA CIMA (1 apice per branca)', '#10b981', '#022c22');
+        targetCtx.restore();
+
+        // 3. Lower Productive Skirt Zone ("GONNA PRODUTTIVA")
+        const skirtH = height * cfg.skirtHeight;
+        const skirtTopY = baseY - skirtH;
+        targetCtx.save();
+        targetCtx.fillStyle = 'rgba(251, 191, 36, 0.14)';
+        targetCtx.strokeStyle = 'rgba(251, 191, 36, 0.75)';
+        targetCtx.lineWidth = 2;
+        targetCtx.fillRect(width * 0.08, skirtTopY, width * 0.84, skirtH);
+        targetCtx.strokeRect(width * 0.08, skirtTopY, width * 0.84, skirtH);
+        drawBadge(targetCtx, centerX, skirtTopY + skirtH - 14, 'GONNA PRODUTTIVA (più legno e rami)', '#fbbf24', '#451a03');
+        targetCtx.restore();
+
+        // 4. Primary Branch Conical Guides (3 or 4 branches)
+        const branchMultipliers = state.branchCount === 3 ? [-1, 0, 1] : [-1, -0.35, 0.35, 1];
+        branchMultipliers.forEach((mult, idx) => {
+          const branchAngle = mult * angleRad;
+          const endX = centerX + Math.sin(branchAngle) * branchLen;
+          const endY = baseY - Math.cos(branchAngle) * branchLen;
+
+          // Draw conic envelope around each primary branch (wider at bottom, narrower at apex)
+          const perpX = Math.cos(branchAngle);
+          const perpY = Math.sin(branchAngle);
+          const bottomHalfW = Math.min(48, width * 0.11);
+          const topHalfW = Math.min(14, width * 0.032);
+
+          targetCtx.save();
+          targetCtx.beginPath();
+          targetCtx.moveTo(centerX - perpX * bottomHalfW * 0.4, baseY - perpY * bottomHalfW * 0.4);
+          targetCtx.lineTo(endX - perpX * topHalfW, endY - perpY * topHalfW);
+          targetCtx.lineTo(endX + perpX * topHalfW, endY + perpY * topHalfW);
+          targetCtx.lineTo(centerX + perpX * bottomHalfW * 0.4, baseY + perpY * bottomHalfW * 0.4);
+          targetCtx.closePath();
+          targetCtx.fillStyle = 'rgba(16, 185, 129, 0.10)';
+          targetCtx.fill();
+          targetCtx.strokeStyle = 'rgba(52, 211, 153, 0.45)';
+          targetCtx.lineWidth = 1.5;
+          targetCtx.stroke();
+
+          // Primary branch centerline
+          targetCtx.beginPath();
+          targetCtx.moveTo(centerX, baseY);
+          targetCtx.lineTo(endX, endY);
+          targetCtx.strokeStyle = mult === 0 ? 'rgba(167, 243, 208, 0.7)' : 'rgba(52, 211, 153, 0.95)';
+          targetCtx.lineWidth = 3.5;
+          targetCtx.stroke();
+
+          // Apex node dot
+          targetCtx.beginPath();
+          targetCtx.arc(endX, endY, 6, 0, Math.PI * 2);
+          targetCtx.fillStyle = '#34d399';
+          targetCtx.fill();
+          targetCtx.strokeStyle = '#ffffff';
+          targetCtx.lineWidth = 2;
+          targetCtx.stroke();
+          targetCtx.restore();
+        });
+
+        // 5. Trunk Impalcatura origin point
+        targetCtx.save();
+        targetCtx.beginPath();
+        targetCtx.arc(centerX, baseY, 10, 0, Math.PI * 2);
+        targetCtx.fillStyle = '#fbbf24';
+        targetCtx.fill();
+        targetCtx.strokeStyle = '#0f172a';
+        targetCtx.lineWidth = 3;
+        targetCtx.stroke();
+        drawBadge(targetCtx, centerX, baseY + 26, `IMPALCATURA (${state.angleDeg}°)`, '#0f172a', '#fbbf24', true);
+        targetCtx.restore();
+      }
+
+      // 6. User Touch Annotation Markers (Red Cut / Green Keep)
+      state.markers.forEach((m, index) => {
+        const x = m.xRatio * width;
+        const y = m.yRatio * height;
+        const isCut = m.type === 'cut';
+
+        targetCtx.save();
+        // Outer glow ring
+        targetCtx.beginPath();
+        targetCtx.arc(x, y, 18, 0, Math.PI * 2);
+        targetCtx.fillStyle = isCut ? 'rgba(239, 68, 68, 0.30)' : 'rgba(16, 185, 129, 0.30)';
+        targetCtx.fill();
+
+        // Main circle
+        targetCtx.beginPath();
+        targetCtx.arc(x, y, 12, 0, Math.PI * 2);
+        targetCtx.fillStyle = isCut ? '#ef4444' : '#10b981';
+        targetCtx.fill();
+        targetCtx.strokeStyle = '#ffffff';
+        targetCtx.lineWidth = 2.5;
+        targetCtx.stroke();
+
+        // Icon symbol inside marker
+        targetCtx.strokeStyle = '#ffffff';
+        targetCtx.lineWidth = 2.5;
+        targetCtx.lineCap = 'round';
+        targetCtx.beginPath();
+        if (isCut) {
+          // Cross "X" for Cut
+          targetCtx.moveTo(x - 4.5, y - 4.5);
+          targetCtx.lineTo(x + 4.5, y + 4.5);
+          targetCtx.moveTo(x + 4.5, y - 4.5);
+          targetCtx.lineTo(x - 4.5, y + 4.5);
+        } else {
+          // Checkmark for Keep / Cima
+          targetCtx.moveTo(x - 5, y);
+          targetCtx.lineTo(x - 1.5, y + 4);
+          targetCtx.lineTo(x + 5, y - 4);
+        }
+        targetCtx.stroke();
+        targetCtx.restore();
+      });
+    }
+
+    // Helper: Draw pill label on canvas
+    function drawBadge(c, x, y, text, bgColor, textColor, hasBorder = false) {
+      c.save();
+      c.font = 'bold 11px Inter, sans-serif';
+      const padX = 10;
+      const metrics = c.measureText(text);
+      const w = metrics.width + padX * 2;
+      const h = 22;
+      const rx = x - w / 2;
+      const ry = y - h / 2;
+
+      c.fillStyle = bgColor;
+      c.beginPath();
+      c.roundRect(rx, ry, w, h, 8);
+      c.fill();
+      if (hasBorder) {
+        c.strokeStyle = textColor;
+        c.lineWidth = 1.5;
+        c.stroke();
+      }
+      c.fillStyle = textColor;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillText(text, x, y + 0.5);
+      c.restore();
+    }
+
+    // Handle Tap/Click on Canvas to Place Marker
+    canvas.addEventListener('pointerdown', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const xRatio = (e.clientX - rect.left) / rect.width;
+      const yRatio = (e.clientY - rect.top) / rect.height;
+
+      // Avoid placing markers underneath the top/bottom HUD buttons
+      if (yRatio < 0.14 || yRatio > 0.80) return;
+
+      state.markers.push({ xRatio, yRatio, type: state.activeTool });
+      drawOverlay();
+    });
+
+    // Combine Camera Frame + Overlay + Markers into a downloadable PNG screenshot
+    document.getElementById('captureBtn').addEventListener('click', () => {
+      try {
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        const exportCanvas = document.createElement('canvas');
+        exportCanvas.width = w;
+        exportCanvas.height = h;
+        const eCtx = exportCanvas.getContext('2d');
+
+        // 1. Background (Video frame if active, else styled olive slate background)
+        if (state.cameraActive && video.readyState >= 2) {
+          const vw = video.videoWidth;
+          const vh = video.videoHeight;
+          const videoAspect = vw / vh;
+          const canvasAspect = w / h;
+          let sx = 0, sy = 0, sWidth = vw, sHeight = vh;
+
+          if (videoAspect > canvasAspect) {
+            sWidth = vh * canvasAspect;
+            sx = (vw - sWidth) / 2;
+          } else {
+            sHeight = vw / canvasAspect;
+            sy = (vh - sHeight) / 2;
+          }
+          eCtx.drawImage(video, sx, sy, sWidth, sHeight, 0, 0, w, h);
+        } else {
+          const grad = eCtx.createLinearGradient(0, 0, 0, h);
+          grad.addColorStop(0, '#0f172a');
+          grad.addColorStop(1, '#064e3b');
+          eCtx.fillStyle = grad;
+          eCtx.fillRect(0, 0, w, h);
+        }
+
+        // 2. Draw current overlay & markers on top
+        drawOverlay(eCtx, w, h);
+
+        // 3. Watermark metadata
+        drawBadge(
+          eCtx,
+          w / 2,
+          h - 24,
+          `Policonico AR • ${state.phase.toUpperCase()} • ${state.angleDeg}° • ${state.branchCount} branche`,
+          'rgba(15, 23, 42, 0.85)',
+          '#34d399',
+          true
+        );
+
+        const dataUrl = exportCanvas.toDataURL('image/png');
+        document.getElementById('capturedImagePreview').src = dataUrl;
+        document.getElementById('downloadPhotoLink').href = dataUrl;
+        document.getElementById('photoModal').classList.remove('hidden');
+        document.getElementById('photoModal').classList.add('flex');
+      } catch (err) {
+        showToast('Errore nel salvataggio della foto');
+      }
+    });
+
+    // Event Listeners: Phase Selector
+    document.querySelectorAll('.phase-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.phase = btn.dataset.phase;
+        document.querySelectorAll('.phase-btn').forEach(b => {
+          b.classList.remove('bg-emerald-500', 'text-slate-950', 'shadow');
+          b.classList.add('text-slate-200');
+        });
+        btn.classList.add('bg-emerald-500', 'text-slate-950', 'shadow');
+        btn.classList.remove('text-slate-200');
+        document.getElementById('phaseTipText').textContent = phaseConfigs[state.phase].tip;
+        drawOverlay();
+      });
+    });
+
+    // Event Listener: Angle Slider
+    const angleSlider = document.getElementById('angleSlider');
+    angleSlider.addEventListener('input', (e) => {
+      state.angleDeg = Number(e.target.value);
+      document.getElementById('angleReadout').textContent = `${state.angleDeg}°`;
+      document.getElementById('sliderAngleLabel').textContent = `${state.angleDeg}° (ottimale 35-45°)`;
+      drawOverlay();
+    });
+
+    // Event Listener: Toggle 3 / 4 Branches
+    document.getElementById('branchCountBtn').addEventListener('click', () => {
+      state.branchCount = state.branchCount === 3 ? 4 : 3;
+      document.getElementById('branchCountValue').textContent = state.branchCount;
+      drawOverlay();
+      showToast(`Guide impostate su ${state.branchCount} branche primarie`);
+    });
+
+    // Event Listener: Toggle Guides Visibility
+    document.getElementById('toggleGuidesBtn').addEventListener('click', () => {
+      state.showGuides = !state.showGuides;
+      drawOverlay();
+      showToast(state.showGuides ? 'Guide coniche visibili' : 'Guide nascoste');
+    });
+
+    // Event Listeners: Marker Tools (Red Cut vs Green Keep)
+    const toolCutBtn = document.getElementById('toolCutBtn');
+    const toolKeepBtn = document.getElementById('toolKeepBtn');
+
+    function setTool(tool) {
+      state.activeTool = tool;
+      if (tool === 'cut') {
+        toolCutBtn.className = 'flex-1 h-16 rounded-2xl glass-dark border-2 border-red-500 bg-red-500/25 text-white flex flex-col items-center justify-center gap-0.5 active:scale-95 transition active-marker-btn shadow-lg';
+        toolKeepBtn.className = 'flex-1 h-16 rounded-2xl glass-dark border border-white/20 text-slate-200 flex flex-col items-center justify-center gap-0.5 active:scale-95 transition shadow-lg';
+      } else {
+        toolKeepBtn.className = 'flex-1 h-16 rounded-2xl glass-dark border-2 border-emerald-400 bg-emerald-500/25 text-white flex flex-col items-center justify-center gap-0.5 active:scale-95 transition active-marker-btn shadow-lg';
+        toolCutBtn.className = 'flex-1 h-16 rounded-2xl glass-dark border border-white/20 text-slate-200 flex flex-col items-center justify-center gap-0.5 active:scale-95 transition shadow-lg';
+      }
+    }
+    toolCutBtn.addEventListener('click', () => setTool('cut'));
+    toolKeepBtn.addEventListener('click', () => setTool('keep'));
+
+    // Event Listener: Clear Markers
+    document.getElementById('clearMarkersBtn').addEventListener('click', () => {
+      if (state.markers.length === 0) return;
+      state.markers = [];
+      drawOverlay();
+      showToast('Tutti i marcatori rimossi');
+    });
+
+    // Event Listeners: Checklist Bottom Sheet
+    const sheet = document.getElementById('checklistSheet');
+    const backdrop = document.getElementById('sheetBackdrop');
+    function openSheet() {
+      backdrop.classList.remove('hidden');
+      sheet.classList.remove('translate-y-full');
+    }
+    function closeSheet() {
+      backdrop.classList.add('hidden');
+      sheet.classList.add('translate-y-full');
+    }
+    document.getElementById('openChecklistBtn').addEventListener('click', openSheet);
+    document.getElementById('closeChecklistBtn').addEventListener('click', closeSheet);
+    document.getElementById('resetChecklistBtn').addEventListener('click', closeSheet);
+    backdrop.addEventListener('click', closeSheet);
+
+    // Event Listeners: Photo Modal
+    const photoModal = document.getElementById('photoModal');
+    function closePhotoModal() {
+      photoModal.classList.add('hidden');
+      photoModal.classList.remove('flex');
+    }
+    document.getElementById('closePhotoModalBtn').addEventListener('click', closePhotoModal);
+    document.getElementById('retakePhotoBtn').addEventListener('click', closePhotoModal);
+
+    // Event Listeners: Camera Fallback Buttons
+    document.getElementById('retryCameraBtn').addEventListener('click', startCamera);
+    document.getElementById('useDemoModeBtn').addEventListener('click', () => {
+      cameraFallback.classList.add('hidden');
+      cameraFallback.classList.remove('flex');
+      showToast('Modalità guida attiva');
+    });
+
+    // Bootstrap app on load
+    window.addEventListener('resize', resizeCanvas);
+    window.addEventListener('load', () => {
+      resizeCanvas();
+      startCamera();
+    });
+  </script>
+</body>
+</html>
